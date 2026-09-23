@@ -1,0 +1,10 @@
+# ~/.config/QSDesktop/config.conf — необязательный файл. Отсутствующие или
+# закомментированные строки оставляют дефолты из config.c. Создаётся
+# автоматически с этими значениями при первом запуске, если его ещё нет.
+
+icon_size=48
+icon_padding=30
+row_gap=38
+grid_start_x=50
+grid_start_y=50
+icons_dir=/home/user/Desktop/icons
