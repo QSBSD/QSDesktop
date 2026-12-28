@@ -5,7 +5,7 @@
 
   Minimalist desktop with only icons, no labels.
 
-  [![License: BSD 2-Clause](https://img.shields.io/badge/License-BSD%202--Clause-blue.svg)](./LICENSE)
+  [![License: BSD 2-Clause](https://img.shields.io/badge/License-BSD%202--Clause-AB2B28.svg)](./LICENSE)
 
   [![Русский](https://img.shields.io/badge/lang-Русский-lightgrey)](README.md)
   [![English](https://img.shields.io/badge/lang-English-blue)](README.en.md)
@@ -36,7 +36,7 @@ Everything else is set in `~/.config/QSDesktop/config.conf` after the first run.
 
 **FreeBSD**
 ```
-sudo pkg install xcb pkgconf gmake
+sudo pkg install libxcb pkgconf gmake
 gmake
 
 ./QSDesktop

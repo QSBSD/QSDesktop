@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=QSDesktop
+Comment=Minimalist desktop icons
+Exec=QSDesktop
+Type=Application
+Categories=System;
