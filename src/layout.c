@@ -29,8 +29,8 @@ int find_free_position(void) {
 }
 
 int get_position_from_coords(int x, int y) {
-    int col = (x - grid_start_x + icon_spacing / 2) / icon_spacing;
-    int row = (y - grid_start_y + (icon_size + row_gap) / 2) / (icon_size + row_gap);
+    int col = (x - grid_start_x + icon_padding / 2) / icon_spacing;
+    int row = (y - grid_start_y + row_gap / 2) / (icon_size + row_gap);
 
     if (col < 0) col = 0;
     if (row < 0) row = 0;

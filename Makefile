@@ -1,22 +1,17 @@
 CC ?= cc
 PREFIX ?= /usr/local
 CFLAGS = -Wall -Os $(shell pkg-config --cflags xcb)
-LDFLAGS = $(shell pkg-config --libs xcb) -lm
+LDLIBS = $(shell pkg-config --libs xcb) -lm
 
 TARGET = QSDesktop
-SRC = $(wildcard *.c)
-OBJ = $(SRC:.c=.o)
 
 all: $(TARGET)
 
-$(TARGET): $(OBJ)
-	$(CC) $(CFLAGS) -o $(TARGET) $(OBJ) $(LDFLAGS)
-
-%.o: %.c
-	$(CC) $(CFLAGS) -c $< -o $@
+$(TARGET): $(wildcard src/*.c src/*.h)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(wildcard src/*.c) $(LDLIBS)
 
 clean:
-	rm -f $(TARGET) *.o
+	rm -f $(TARGET)
 
 install: $(TARGET)
 	install -d $(DESTDIR)$(PREFIX)/bin $(DESTDIR)$(PREFIX)/share/applications $(DESTDIR)$(PREFIX)/share/doc/qsdesktop

@@ -72,6 +72,7 @@ void load_config(void) {
 
             char *key = line;
             char *value = eq + 1;
+            key[strcspn(key, " \t")] = '\0';
             while (*value == ' ' || *value == '\t') value++;
 
             int vlen = strlen(value);

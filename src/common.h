@@ -4,26 +4,14 @@
 #include <xcb/xcb.h>
 
 #define MAX_ICONS 50
-#define MAX_EXEC_LEN 256
-
-// Растеризованная и один раз сблендированная с чёрным фоном иконка: прямой
-// BGRX8 (см. draw_rgba_icon в render.c), готова к XPutImage как есть.
-// rgba == NULL, если иконки нет или она не загрузилась.
-// is_mmap: rgba указывает на mmap(cache-файл) (кэш-хит) вместо malloc()
-// (кэш-мисс, только что срендерили). Освобождать нужно соответствующим
-// вызовом (munmap(rgba, size) / free(rgba)), а не всегда free().
-typedef struct {
-    unsigned char *rgba;
-    size_t size;
-    int is_mmap;
-} IconImage;
+#define MAX_EXEC_LEN 1024
 
 typedef struct {
     char exec[MAX_EXEC_LEN];
     char icon_path[MAX_EXEC_LEN];
     char desktop_file[MAX_EXEC_LEN];
     int x, y;
-    IconImage image;
+    xcb_pixmap_t pixmap;
     int position;
 } DesktopIcon;
 
