@@ -17,13 +17,13 @@ static void launch_app(DesktopIcon *icon) {
 
     if (pid == 0) {
         setsid();
-        close(xcb_get_file_descriptor(connection));
 
-        int devnull = open("/dev/null", O_WRONLY);
+        int devnull = open("/dev/null", O_RDWR);
         if (devnull != -1) {
+            dup2(devnull, STDIN_FILENO);
             dup2(devnull, STDOUT_FILENO);
             dup2(devnull, STDERR_FILENO);
-            close(devnull);
+            if (devnull > STDERR_FILENO) close(devnull);
         }
 
         execlp("sh", "sh", "-c", icon->exec, NULL);
@@ -32,15 +32,9 @@ static void launch_app(DesktopIcon *icon) {
     }
 }
 
-// Снимает клип (полный экран) и перерисовывает всё окно целиком. Используется
-// после клика, т.к. клик может менять произвольную пару иконок (снять
-// выделение с одной, поставить на другую, сдвинуть третью) - считать
-// bounding box дешевле не выйдет, поэтому просто просим весь экран.
+// Сервер зальёт окно фоном и пришлёт Expose.
 static void redraw_all(void) {
-    xcb_rectangle_t clip = {0, 0, (uint16_t)screen_width, (uint16_t)screen_height};
-    xcb_set_clip_rectangles(connection, XCB_CLIP_ORDERING_UNSORTED,
-                           gc, 0, 0, 1, &clip);
-    render_to_buffer(&clip);
+    xcb_clear_area(connection, 1, window, 0, 0, 0, 0);
     xcb_flush(connection);
 }
 
@@ -60,6 +54,9 @@ void handle_click(int x, int y, int button) {
         } else if (selected_icon >= 0) {
             // Клик по пустому месту - перемещаем выбранную иконку
             int new_position = get_position_from_coords(x, y);
+            for (int i = 0; i < icon_count; i++) {
+                if (i != selected_icon && icons[i].position == new_position) return; // занято
+            }
 
             // Обновляем позицию
             icons[selected_icon].position = new_position;
@@ -87,8 +84,6 @@ static xcb_atom_t intern_atom(const char *name) {
 }
 
 int main(void) {
-    close(STDIN_FILENO);
-
     // Иначе завершившиеся launch_app()-процессы остаются зомби (никто их не wait()-ит).
     signal(SIGCHLD, SIG_IGN);
 
@@ -126,11 +121,10 @@ int main(void) {
                        XCB_ATOM_ATOM, 32, 1, &desktop_type);
 
     gc = xcb_generate_id(connection);
-    xcb_create_gc(connection, gc, window, 0, NULL);
+    uint32_t gc_values[] = {0xffcc00, 0}; // цвет рамки выделения; без событий NoExpose
+    xcb_create_gc(connection, gc, window, XCB_GC_FOREGROUND | XCB_GC_GRAPHICS_EXPOSURES, gc_values);
 
     load_icons_from_desktop();
-    render_to_buffer(NULL);
-
     xcb_map_window(connection, window);
     uint32_t stack_mode = XCB_STACK_MODE_BELOW;
     xcb_configure_window(connection, window, XCB_CONFIG_WINDOW_STACK_MODE, &stack_mode);
@@ -141,12 +135,10 @@ int main(void) {
         uint8_t type = event->response_type & ~0x80;
 
         if (type == XCB_EXPOSE) {
-            xcb_expose_event_t *ev = (xcb_expose_event_t *)event;
-            xcb_rectangle_t clip = {(int16_t)ev->x, (int16_t)ev->y, ev->width, ev->height};
-            xcb_set_clip_rectangles(connection, XCB_CLIP_ORDERING_UNSORTED,
-                                   gc, 0, 0, 1, &clip);
-            render_to_buffer(&clip);
-            if (ev->count == 0) xcb_flush(connection);
+            if (((xcb_expose_event_t *)event)->count == 0) {
+                draw();
+                xcb_flush(connection);
+            }
         } else if (type == XCB_BUTTON_PRESS) {
             xcb_button_press_event_t *ev = (xcb_button_press_event_t *)event;
             handle_click(ev->event_x, ev->event_y, ev->detail);

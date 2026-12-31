@@ -3,6 +3,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <dirent.h>
+#include <sys/stat.h>
 #include "common.h"
 #include "desktop_file.h"
 #include "layout.h"
@@ -95,11 +96,16 @@ void update_desktop_file_position(const char *filepath, int new_position) {
         return;
     }
 
+    struct stat st;
+    if (fstat(fileno(file), &st) == 0) fchmod(fileno(temp), st.st_mode);
+
     char line[1024];
     int in_desktop_entry = 0;
     int position_written = 0;
+    int ends_with_newline = 1;
 
     while (fgets(line, sizeof(line), file)) {
+        ends_with_newline = strchr(line, '\n') != NULL;
         int is_section_header = (line[0] == '[');
 
         // При выходе из [Desktop Entry] (или в конце файла) дописываем
@@ -125,7 +131,7 @@ void update_desktop_file_position(const char *filepath, int new_position) {
     }
 
     if (in_desktop_entry && !position_written) {
-        fprintf(temp, "Position=%d\n", new_position);
+        fprintf(temp, "%sPosition=%d\n", ends_with_newline ? "" : "\n", new_position);
     }
 
     fclose(file);
@@ -134,65 +140,96 @@ void update_desktop_file_position(const char *filepath, int new_position) {
     rename(temp_path, filepath);
 }
 
+static int is_desktop_file(const struct dirent *e) {
+    size_t n = strlen(e->d_name);
+    return n > 8 && strcmp(e->d_name + n - 8, ".desktop") == 0;
+}
+
+// Следующий аргумент командной строки (кавычки снимаются), NULL в конце.
+static char *next_arg(char **cmd) {
+    char *p = *cmd;
+    while (*p == ' ' || *p == '\t') p++;
+    if (*p == '\0') return NULL;
+
+    char *arg = p, *dst = p;
+    char quote = 0;
+    for (; *p != '\0'; p++) {
+        if (quote != 0 && *p == quote) quote = 0;
+        else if (quote == 0 && (*p == '"' || *p == '\'')) quote = *p;
+        else if (quote == 0 && (*p == ' ' || *p == '\t')) break;
+        else *dst++ = *p;
+    }
+    if (*p != '\0') p++;
+    *dst = '\0';
+    *cmd = p;
+    return arg;
+}
+
+// Имя иконки для .desktop без Icon=: имя программы из Exec= без пути.
+// env, опции и VAR=значение пропускаются; для flatpak и snap берётся имя приложения.
+static void icon_name_from_exec(const char *exec, char *out, size_t size) {
+    char buf[MAX_EXEC_LEN];
+    snprintf(buf, sizeof(buf), "%s", exec);
+
+    char *cmd = buf, *arg;
+    int wrapper = 0;
+    while ((arg = next_arg(&cmd)) != NULL) {
+        if (arg[0] == '-' || strchr(arg, '=') != NULL) continue;
+
+        const char *slash = strrchr(arg, '/');
+        const char *name = slash ? slash + 1 : arg;
+        if (strcmp(name, "env") == 0) continue;
+        if (strcmp(name, "flatpak") == 0 || strcmp(name, "snap") == 0) {
+            wrapper = 1;
+            continue;
+        }
+        if (wrapper && strcmp(name, "run") == 0) continue;
+
+        snprintf(out, size, "%s", name);
+        return;
+    }
+}
+
+// Icon=имя или путь -> путь к .svg; относительный путь ищется в dir.
+static void resolve_icon(char *out, size_t size, const char *name, const char *dir) {
+    size_t n = strlen(name);
+    const char *ext = n > 4 && strcmp(name + n - 4, ".svg") == 0 ? "" : ".svg";
+    if (name[0] == '/') snprintf(out, size, "%s%s", name, ext);
+    else snprintf(out, size, "%s/%s%s", dir, name, ext);
+}
+
 void load_icons_from_desktop(void) {
     char desktop_path[512];
     snprintf(desktop_path, sizeof(desktop_path), "%s/Desktop", getenv("HOME"));
-
-    // Директория для поиска .svg-иконок: icons_dir из конфига, иначе ~/Desktop.
     const char *img_dir = icons_dir[0] != '\0' ? icons_dir : desktop_path;
 
-    DIR *dir = opendir(desktop_path);
-    if (!dir) return;
+    struct dirent **list;
+    int n = scandir(desktop_path, &list, is_desktop_file, alphasort);
+    if (n < 0) return;
 
-    struct dirent *entry;
-    while ((entry = readdir(dir)) != NULL && icon_count < MAX_ICONS) {
-        if (!strstr(entry->d_name, ".desktop")) continue;
-
+    for (int i = 0; i < n; i++) {
         char filepath[1024];
-        snprintf(filepath, sizeof(filepath), "%s/%s", desktop_path, entry->d_name);
+        snprintf(filepath, sizeof(filepath), "%s/%s", desktop_path, list[i]->d_name);
+        free(list[i]);
 
         DesktopIcon icon = {0};
-        if (parse_desktop_file(filepath, &icon)) {
-            // Если расширения нет - дописываем .svg (freedesktop-стиль Icon=имя).
-            int ilen = strlen(icon.icon_path);
-            if (ilen > 0 && !(ilen > 4 && strcmp(icon.icon_path + ilen - 4, ".svg") == 0)) {
-                char with_ext[MAX_EXEC_LEN];
-                int n = snprintf(with_ext, sizeof(with_ext), "%s.svg", icon.icon_path);
-                if (n > 0 && (size_t)n < sizeof(with_ext)) {
-                    memcpy(icon.icon_path, with_ext, sizeof(with_ext));
-                }
+        if (icon_count < MAX_ICONS && parse_desktop_file(filepath, &icon)) {
+            if (icon.icon_path[0] == '\0') {
+                icon_name_from_exec(icon.exec, icon.icon_path, sizeof(icon.icon_path));
             }
-
-            // Если путь неабсолютный - ищем файл в img_dir.
-            if (icon.icon_path[0] != '\0' && icon.icon_path[0] != '/') {
-                char resolved[MAX_EXEC_LEN];
-                int n = snprintf(resolved, sizeof(resolved), "%s/%s", img_dir, icon.icon_path);
-                if (n > 0 && (size_t)n < sizeof(resolved)) {
-                    memcpy(icon.icon_path, resolved, sizeof(resolved));
-                } else {
-                    icon.icon_path[0] = '\0';
-                }
+            if (icon.icon_path[0] != '\0') {
+                char svg[2048];
+                resolve_icon(svg, sizeof(svg), icon.icon_path, img_dir);
+                icon.pixmap = load_icon(svg);
             }
-
-            // Загружаем только .svg — остальные пути игнорируем.
-            const char *icon_path = "";
-            int plen = strlen(icon.icon_path);
-            if (plen > 4 && strcmp(icon.icon_path + plen - 4, ".svg") == 0 &&
-                access(icon.icon_path, F_OK) == 0) {
-                icon_path = icon.icon_path;
-            }
-
-            icon.image = load_icon(icon_path);
-
-            if (icon.position <= 0) {
-                icon.position = find_free_position();
-            }
-
-            calculate_position(icon.position, &icon.x, &icon.y);
-
             icons[icon_count++] = icon;
         }
     }
+    free(list);
 
-    closedir(dir);
+    // Свободные ячейки раздаются после того, как известны все явные Position=.
+    for (int i = 0; i < icon_count; i++) {
+        if (icons[i].position <= 0) icons[i].position = find_free_position();
+        calculate_position(icons[i].position, &icons[i].x, &icons[i].y);
+    }
 }
